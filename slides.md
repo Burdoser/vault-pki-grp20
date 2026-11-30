@@ -3,376 +3,285 @@ marp: true
 theme: default
 paginate: true
 size: 16:9
-header: 'Groupe 20 — Vault · OpenSSL · cert-manager'
+header: 'Groupe 20 — Secrets et certificats'
 footer: 'Projet Cloud Avancés'
 style: |
-  section { font-size: 24px; }
-  section.lead h1 { font-size: 52px; }
-  section.lead h2 { font-size: 30px; color: #475569; font-weight: 400; }
-  h1 { color: #0f172a; }
+  section { font-size: 26px; }
+  section.lead h1 { font-size: 50px; }
+  section.lead h2 { font-size: 28px; color: #475569; font-weight: 400; }
+  h1 { color: #0f172a; font-size: 40px; }
   h2 { color: #1e40af; border-bottom: 2px solid #dbeafe; padding-bottom: 6px; }
-  table { font-size: 20px; }
-  code { background: #f1f5f9; color: #0f172a; }
-  pre { font-size: 17px; }
-  .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
-  .small { font-size: 19px; }
-  .ok { color: #15803d; font-weight: 600; }
-  .ko { color: #b91c1c; font-weight: 600; }
+  .box { background: #eff6ff; border-left: 6px solid #2563eb; padding: 14px 20px; border-radius: 8px; font-size: 24px; }
+  .warn { background: #fef2f2; border-left: 6px solid #dc2626; }
+  .good { background: #f0fdf4; border-left: 6px solid #16a34a; }
+  table { font-size: 21px; }
+  code { background: #f1f5f9; }
+  pre { font-size: 18px; }
+  .big { font-size: 30px; }
+  .muted { color: #64748b; font-size: 20px; }
+  ul li { margin-bottom: 10px; }
 ---
 
 <!-- _class: lead -->
 <!-- _paginate: false -->
 
-# Gestion centralisée des secrets et des certificats
+# Garder les secrets et les certificats au même endroit
 
-## HashiCorp Vault · OpenSSL · cert-manager
+## Projet Cloud Avancés — Groupe 20
 
-**Groupe 20** — Youssef Kadri · Marouan Satouri
-
-Projet Cloud Avancés — Axe 3 : Sécurité des infrastructures et DevSecOps
+**Youssef Kadri · Marouan Satouri**
 
 ---
 
-## 1. Problématique
+## Le problème, en 3 phrases
 
-Aujourd'hui, dans une application classique :
+Aujourd'hui, dans beaucoup de projets :
 
-- les mots de passe de base de données traînent dans des fichiers de configuration ;
-- les certificats TLS sont copiés à la main et oubliés jusqu'à l'expiration ;
-- personne ne sait qui a lu quel secret, ni quand ;
-- la révocation d'un accès impose de redéployer l'application.
+1. les **mots de passe** sont écrits dans des fichiers, visibles par tout le monde ;
+2. les **certificats** (le cadenas des sites) sont copiés à la main et expirent sans prévenir ;
+3. **personne ne sait** qui a lu quel mot de passe.
 
-**Objectif du projet** : centraliser les secrets et l'émission des certificats,
-automatiser leur cycle de vie et tracer tous les accès.
-
----
-
-## 2. Architecture matérielle (imposée par le cahier des charges)
-
-```
-        PC Windows 11 — hyperviseur + administration
-                        |
-        +---------------+---------------+
-        |                               |
-  VM Client (Ubuntu)              VM Serveur (Ubuntu)
-  2 vCPU / 4 Go / 20 Go           4 vCPU / 8 Go / 50 Go
-  tests, curl, openssl            K3s, Vault, cert-manager
-  192.168.56.101                  Jenkins, Docker
-                                  192.168.56.102
-        |                               |
-        +-------- Host-Only ------------+
-               192.168.56.0/24
-        +-------- NAT (Internet) -------+
-```
-
-- **NAT** : mises à jour, GitHub, Docker Hub
-- **Host-Only** : trafic isolé client ↔ serveur, aucun accès Internet
+<div class="box">
+Notre projet : un seul endroit sûr pour les mots de passe, et des certificats fabriqués et renouvelés tout seuls.
+</div>
 
 ---
 
-## 3. Socle technologique
+## L'image à retenir
 
-| Outil | Rôle dans le projet | Exigé |
+<div class="big">
+
+**Vault, c'est deux métiers dans un seul bâtiment :**
+
+- un **coffre-fort** → il garde les mots de passe
+- un **bureau des passeports** → il fabrique les certificats
+
+</div>
+
+<div class="box">
+Personne n'entre librement : il faut une clé, et chaque passage est noté dans un registre.
+</div>
+
+---
+
+## Les 3 outils de notre sujet
+
+| Outil | Son métier | En une phrase |
 |---|---|---|
-| **Git / GitHub** | versionnement, branches `main` et `develop` | ✅ |
-| **Jenkins** | pipeline CI/CD en 7 étapes | ✅ |
-| **Docker** | image de l'application (non-root) | ✅ |
-| **Docker Hub** | publication des images versionnées | ✅ |
-| **Kubernetes (K3s)** | déploiement et orchestration | ✅ |
-| **HashiCorp Vault** | coffre de secrets + autorité de certification | ✅ |
-| **OpenSSL** | CA racine et vérification des chaînes | ✅ |
-| **cert-manager** | émission et renouvellement automatiques | ✅ |
+| **HashiCorp Vault** | le coffre-fort + le bureau des passeports | garde les secrets et fabrique les certificats |
+| **OpenSSL** | le **tampon officiel** | sert à créer l'autorité qui signe les certificats |
+| **cert-manager** | l'**employé** du bureau | redemande un certificat avant qu'il expire |
 
----
-
-## 4. Chaîne de confiance des certificats
-
-```
-GRP20 Root CA            OpenSSL — 10 ans, clé 4096 bits
-      │
-      └── GRP20 Root CA          Vault  pki/   — 10 ans
-              │
-              └── GRP20 Intermediate CA   Vault  pki_int/  — 5 ans
-                      │
-                      ├── app.grp20.local    cert-manager — 90 j, renouvelé à 60 j
-                      └── demo.grp20.local   cert-manager — 90 j
-```
-
-**Deux racines, deux usages distincts :**
-
-- la racine **OpenSSL** protège le canal TLS de l'API Vault (secret `vault-tls`) ;
-- la racine **interne de Vault** signe les certificats applicatifs.
-
----
-
-## 5. Vault : ce qui est réellement configuré
-
-<div class="columns">
-<div>
-
-**Moteurs de secrets**
-
-- `pki/` — racine interne
-- `pki_int/` — intermédiaire + rôle `grp20`
-- `secret/` — KV v2 (`secret/demo/config`)
-
-**Authentification**
-
-- `approle/` — rôle `demo-app`
-- `kubernetes/` — rôle `cert-manager`
-
-</div>
-<div>
-
-**Sécurité**
-
-- audit log fichier actif
-- politique `demo-app` limitée à `secret/data/demo/*`
-- politique `pki-issuer` limitée à la signature
-- TTL des jetons : 1 h (max 4 h)
-
-**TLS**
-
-- listener HTTPS avec le certificat OpenSSL
-- `disable_mlock` (conteneur non privilégié)
-
-</div>
+<div class="box">
+Vault = le bâtiment. OpenSSL = le tampon. cert-manager = l'employé qui va au bâtiment.
 </div>
 
 ---
 
-## 6. Contrôle d'accès : la preuve
+## Les outils obligatoires du cours
 
-<div class="columns">
-<div>
-
-**Ce qui est autorisé**
-
-```bash
-# AppRole -> lecture du secret
-vault kv get secret/demo/config
-```
-
-<span class="ok">✔ api_key, db_password retournés</span>
-
-</div>
-<div>
-
-**Ce qui est refusé**
-
-```bash
-# AppRole -> lister la PKI
-vault list pki_int/certs
-```
-
-<span class="ko">✘ permission denied</span>
-
-</div>
-</div>
-
-Le même jeton ne peut **pas** lire les secrets d'un autre service, ni
-manipuler l'autorité de certification. C'est le principe du moindre privilège.
-
----
-
-## 7. cert-manager : intégration avec Vault
-
-```yaml
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata:
-  name: vault-issuer
-  namespace: demo
-spec:
-  vault:
-    server: https://vault.vault.svc:8200
-    path: pki_int/sign/grp20
-    caBundleSecretRef: { name: vault-ca, key: ca.crt }
-    auth:
-      kubernetes:
-        mountPath: /v1/auth/kubernetes
-        role: cert-manager
-        serviceAccountRef: { name: vault-issuer }
-```
-
-1. cert-manager obtient un jeton de service account
-2. Vault vérifie ce jeton via l'API Kubernetes (`TokenReview`)
-3. Vault signe la demande avec l'intermédiaire
-4. le certificat est stocké dans un `Secret` Kubernetes
-5. à 60 jours, cert-manager renouvelle **sans intervention**
-
----
-
-## 8. Kubernetes : ressources déployées
-
-| Ressource | Contenu |
+| Outil | À quoi il sert ici |
 |---|---|
-| `ConfigMap` | configuration non sensible (URL Vault, chemins, port) |
-| `Secret` | `vault-ca`, `vault-approle`, `app-tls` |
-| `Deployment` | 2 replicas, non-root, rootfs lecture seule, capabilities supprimées |
-| `Service` | ClusterIP port 80 → 8080 |
-| `Certificate` | `app.grp20.local`, 90 jours |
-| `Ingress` | Traefik, TLS terminé avec le certificat Vault |
+| **Git / GitHub** | garder l'historique du code, travailler à deux |
+| **Jenkins** | le robot qui construit et livre automatiquement |
+| **Docker** | emballer l'application dans une boîte |
+| **Docker Hub** | le magasin où on range les boîtes |
+| **Kubernetes (K3s)** | l'immeuble où les boîtes tournent |
 
-**Stratégie** : `RollingUpdate` avec `maxUnavailable: 0` → aucun downtime.
+<div class="muted">Tous les groupes doivent utiliser ces 5 outils. Nous avons ajouté les 3 du sujet 20.</div>
 
 ---
 
-## 9. Pipeline CI/CD
+## L'architecture : 2 machines
 
-```groovy
-Checkout  →  Lint & tests  →  Build image  →  Scan Trivy
-   →  Push Docker Hub  →  Deploy K3s  →  Vérifier certificat & HTTPS
+```
+      PC Windows  (on administre depuis ici)
+              |
+      +-------+--------+
+      |                |
+  VM CLIENT         VM SERVEUR
+  on teste          tout le projet tourne ici
+  .101              .102
+      |                |
+      +--- réseau privé ---+
+           192.168.56.x
 ```
 
-- déclenchement : GitHub `main` (build #7 = `7-026c7b3`)
-- tag d'image = `<numéro de build>-<sha court>` → traçabilité totale
-- étape de vérification : `cert Ready=True` **et** appel HTTPS réel
-- en cas d'échec : `kubectl describe pods` automatique dans les logs
-
-<span class="ok">Dernier build : SUCCESS — image publiée et déployée</span>
+<div class="box">
+Le client sert à <b>vérifier</b>. Le serveur <b>héberge</b>. Un réseau privé relie les deux.
+</div>
 
 ---
 
-## 10. Application de démonstration
+## Un certificat, c'est quoi ?
 
-<div class="columns">
-<div>
+<div class="big">
 
-**Rôle**
-
-Prouver que l'infrastructure fonctionne de bout en bout :
-
-- lit un secret via AppRole
-- interroge l'API PKI
-- est servie en HTTPS avec un certificat Vault
+Une **carte d'identité pour un site web**.
 
 </div>
-<div>
 
-**Endpoints**
+Elle dit : « ce site est bien `app.grp20.local`, et voici qui l'a signé ».
 
-| Chemin | Réponse |
+Le navigateur vérifie **qui a signé**. S'il ne connaît pas le signataire → alerte.
+
+<div class="box">
+Notre site a une carte signée par notre propre autorité. Le client apprend à la connaître → plus d'alerte.
+</div>
+
+---
+
+## Qui signe les cartes ? (3 étages)
+
+```
+  1. L'autorité RACINE          (créée avec OpenSSL)
+             |
+  2. L'autorité INTERMÉDIAIRE   (créée par Vault)
+             |
+  3. La carte du site           (demandée par cert-manager)
+```
+
+<div class="box">
+On ne signe pas les cartes avec la racine directement : trop risqué.
+La racine signe un intermédiaire, et c'est l'intermédiaire qui signe les cartes.
+</div>
+
+---
+
+## Ce que Vault fait vraiment chez nous
+
+<div class="big">
+
+**3 choses, pas plus :**
+
+</div>
+
+1. **garder** les mots de passe de l'application
+2. **fabriquer** les certificats du site
+3. **noter** toutes les demandes dans un journal
+
+<div class="good">
+Le journal (audit) est activé : on peut prouver qui a lu quoi et quand.
+</div>
+
+---
+
+## Qui a le droit de faire quoi ?
+
+L'application reçoit une clé. Cette clé ouvre **une seule porte** :
+
+<div class="box">
+✅ elle peut lire <b>son</b> mot de passe<br>
+❌ elle ne peut pas toucher aux certificats
+</div>
+
+<div class="warn">
+C'est le principe du <b>moindre privilège</b> : donner le minimum nécessaire.
+Si l'application est piratée, le pirate ne peut pas casser l'autorité de certification.
+</div>
+
+---
+
+## Le certificat expire : qui le renouvelle ?
+
+<div class="big">
+
+Notre certificat dure **90 jours**.
+
+</div>
+
+À **60 jours**, **cert-manager** en redemande un nouveau à Vault, tout seul.
+
+<div class="good">
+Personne ne fait rien. Pas de site qui tombe à cause d'un certificat expiré.
+</div>
+
+<div class="muted">Nous l'avons prouvé en direct : on supprime le certificat, il revient en quelques secondes.</div>
+
+---
+
+## Où tourne l'application ?
+
+**Kubernetes**, c'est l'immeuble. On lui donne un plan, il s'occupe du reste.
+
+| Ce qu'on lui donne | Pourquoi |
 |---|---|
-| `/` | page HTML |
-| `/healthz` | `{"status":"ok"}` |
-| `/secret` | clés du secret, valeurs masquées |
-| `/pki` | nombre de CA dans la chaîne |
+| **2 copies** de l'application | si une tombe, l'autre répond |
+| un **Service** | l'adresse interne |
+| un **Ingress** | la porte d'entrée depuis l'extérieur |
+| un **Certificate** | la carte du site |
+| un **ConfigMap** | les réglages non secrets |
+
+<div class="box">
+L'application tourne sans les droits d'administrateur (non-root) : plus sûr.
+</div>
+
+---
+
+## Le robot qui livre : le pipeline
+
+```
+1. on pousse le code sur GitHub
+2. Jenkins le récupère
+3. il construit la boîte (Docker)
+4. il la publie (Docker Hub)
+5. il la pose dans l'immeuble (Kubernetes)
+6. il vérifie que le site répond
+```
+
+<div class="box">
+À chaque fois, l'image reçoit un numéro : <b>build + numéro du commit</b>.
+On peut toujours savoir quelle version tourne.
+</div>
+
+---
+
+## Ce qu'on a obtenu
+
+<div class="big">
+
+- **24 tests** automatiques → **24 réussis, 0 échec**
+- le pipeline passe en **succès**
+- le cadenas du site est **valide** (vérifié sans `-k`)
+- Vault répond, les certificats sont **prêts**
 
 </div>
+
+<div class="good">
+Tout est vérifiable en une commande, pas « parce que ça marche chez moi ».
+</div>
+
+---
+
+## La démonstration
+
+<div class="big">
+
+**Depuis le client :**
+
 </div>
 
 ```bash
-curl https://app.grp20.local:30443/secret
-{"keys":["api_key","db_password"], ...}
+bash demo-client.sh 192.168.56.102
+curl --cacert /etc/ssl/certs/ca-certificates.crt \
+     https://app.grp20.local:30443/secret
 ```
 
----
-
-## 11. Résultats mesurés
-
-<div class="columns">
-<div>
-
-**Infrastructure**
-
-- Vault `Initialized true` / `Sealed false`
-- 11 pods `Running`
-- certificats `Ready=True`
-- ingress `192.168.56.102:30443`
-
-</div>
-<div>
-
-**Validation**
-
-- `test-demo.sh` → **24 réussis / 0 échoué**
-- build Jenkins #7 → **SUCCESS**
-- image `marwen216/vault-demo:7-026c7b3`
-- chaîne vérifiée par `openssl verify`
-
-</div>
+<div class="box">
+On montre : le certificat est signé par nous, le site répond, et l'application lit bien son mot de passe dans Vault.
 </div>
 
 ---
 
-## 11bis. Sortie réelle de Vault
+## Ce qui a été difficile
 
-```text
-$ vault status
-Seal Type          shamir
-Initialized        true
-Sealed             false
-
-$ vault secrets list
-pki/               pki     ...
-pki_int/           pki     ...
-secret/            kv      ...
-
-$ vault auth list
-approle/       approle       ...
-kubernetes/    kubernetes    ...
-
-$ vault audit list
-file/    file    n/a
-```
-
-<span class="ok">Aucun secret n'est stocké en clair hors de Vault.</span>
-
----
-
-## 12. Sécurité : synthèse
-
-| Mesure | Mise en œuvre |
+| Problème | Ce qu'on a appris |
 |---|---|
-| Moindre privilège | 2 politiques Vault, portée minimale |
-| Pas de secret en clair | secrets dans Vault, `ConfigMap` pour le reste |
-| Authentification machine | AppRole + auth Kubernetes (pas de mot de passe) |
-| Rotation | certificats 90 j, renouvellement automatique à 60 j |
-| Traçabilité | audit log Vault (chaque requête) |
-| Durcissement conteneur | non-root, rootfs RO, seccomp, capabilities `drop ALL` |
-| Secrets hors dépôt | `.gitignore` + `pki/` exclu, vérifié sur GitHub |
+| Vault se reverrouille au redémarrage | il faut un service qui le rouvre automatiquement |
+| le pare-feu bloquait le port du site | ouvrir seulement le réseau privé, pas tout Internet |
+| le navigateur ne connaissait pas notre autorité | il faut l'installer sur le poste client |
 
----
-
-## 13. Démonstration en direct
-
-<div class="small">
-
-| # | Depuis | Action |
-|---|---|---|
-| 1 | Client | `bash demo-client.sh 192.168.56.102` → chaîne TLS, `openssl` sans `-k` |
-| 2 | Client | navigateur `https://app.grp20.local:30443` → cadenas valide |
-| 3 | Client | `http://192.168.56.102:8080` → Jenkins |
-| 4 | Serveur | `bash test-demo.sh` → 24/24 |
-| 5 | Serveur | `vault list pki_int/certs` + `vault audit list` |
-| 6 | Serveur | relancer le pipeline (push + deploy) |
-| 7 | Serveur | `kubectl -n demo delete secret app-tls` → régénération automatique |
-
-</div>
-
----
-
-## 14. Difficultés rencontrées et solutions
-
-| Problème | Cause | Solution |
-|---|---|---|
-| certificat absent dans Vault | `path:` de `extraVolumes` crée un sous-dossier | `volumes` + `volumeMounts` explicites |
-| `pki_int` recréé à chaque exécution | `grep -q` + `pipefail` = faux négatif | fonction `has_line` |
-| Vault scellé après redémarrage | pas d'auto-unseal | service systemd `vault-unseal` |
-| Jenkins injoignable du client | écoute sur `127.0.0.1` | `JENKINS_LISTEN_ADDRESS=0.0.0.0` |
-| import d'image refusé | socket containerd réservé à root | règle sudoers ciblée |
-
----
-
-## 15. Perspectives
-
-- **Auto-unseal** avec un KMS (transit de Vault ou cloud KMS)
-- **Haute disponibilité** : Vault en mode Raft 3 nœuds, K3s multi-nœuds
-- **Rotation des secrets** : leases courts + renouvellement automatique
-- **mTLS** entre services (cert-manager + trust-manager)
-- **GitOps** : Argo CD pour remplacer `kubectl apply`
-- **Supervision** : métriques Vault et cert-manager dans Prometheus/Grafana
+<div class="muted">Trois problèmes réels, trois solutions qu'on peut expliquer.</div>
 
 ---
 
@@ -383,6 +292,6 @@ file/    file    n/a
 
 **Questions ?**
 
-Dépôt : `github.com/Burdoser/vault-pki-grp20`
+Le code est public : `github.com/Burdoser/vault-pki-grp20`
 
 Groupe 20 — Youssef Kadri · Marouan Satouri
