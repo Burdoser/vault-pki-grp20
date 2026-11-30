@@ -296,6 +296,31 @@ curl https://app.grp20.local:30443/secret
 
 ---
 
+## 11bis. Sortie réelle de Vault
+
+```text
+$ vault status
+Seal Type          shamir
+Initialized        true
+Sealed             false
+
+$ vault secrets list
+pki/               pki     ...
+pki_int/           pki     ...
+secret/            kv      ...
+
+$ vault auth list
+approle/       approle       ...
+kubernetes/    kubernetes    ...
+
+$ vault audit list
+file/    file    n/a
+```
+
+<span class="ok">Aucun secret n'est stocké en clair hors de Vault.</span>
+
+---
+
 ## 12. Sécurité : synthèse
 
 | Mesure | Mise en œuvre |
