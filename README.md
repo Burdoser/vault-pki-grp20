@@ -22,16 +22,27 @@ Mettre en place une infrastructure capable de :
 
 ```
                  PC Windows 11 (hôte)
-                          |
-          +---------------+---------------+
-          |                               |
+                 hyperviseur + administration
+                           |
+           +---------------+---------------+
+           |                               |
    VM Client (Ubuntu)              VM Serveur (Ubuntu)
+   2 vCPU / 4 Go / 20 Go           4 vCPU / 8 Go / 50 Go
    tests, curl, openssl            K3s + Vault + cert-manager
    navigateur                      Jenkins + Docker
-          |                               |
-          +-------- Host-Only ------------+
-                 192.168.56.0/24
+   .101                            .102
+           |                               |
+           +-------- Host-Only ------------+
+                  192.168.56.0/24
+           +-------- NAT (Internet) -------+
 ```
+
+Deux réseaux sont nécessaires : **NAT** pour les mises à jour, Docker Hub et
+GitHub, et **Host-Only** pour la communication isolée client ↔ serveur.
+
+Répartition des adresses : client `192.168.56.101`, serveur `192.168.56.102`.
+L'ingress applicatif est publié sur le port NodePort **30443** et Jenkins sur
+**8080**.
 
 Sur la VM Serveur :
 
@@ -84,7 +95,9 @@ Deux racines coexistent volontairement :
 ├── setup-all.sh             Installation complète de la VM Serveur (idempotent)
 ├── setup-jenkins.sh         Credentials + job Jenkins (dépôt local ou GitHub)
 ├── deploy-app.sh            Déploiement manuel (sans Jenkins)
-├── test-demo.sh             24 tests fonctionnels et de sécurité
+├── test-demo.sh             24 tests fonctionnels et de sécurité (serveur)
+├── setup-client.sh          Préparation de la VM client (CA, /etc/hosts)
+├── demo-client.sh           Démonstration TLS et HTTPS depuis le client
 ├── CONTRIBUTING.md          Convention de branches et de commits
 ├── run-setup.py             Lance setup-all.sh depuis le poste Windows
 └── README.md
@@ -368,7 +381,70 @@ openssl verify -CAfile ~/pki/vault-root-ca.crt \
 
 ---
 
-## 11. Répartition
+## 11. Mise en place de l'environnement à deux VM
+
+### 11.1 Réseau Host-Only sur l'hôte
+
+1. VMware Workstation → **Edit → Virtual Network Editor** → *Change Settings*
+2. **Add Network** → `VMnet1` → type **Host-only**
+3. Sous-réseau `192.168.56.0`, masque `255.255.255.0`, décocher *Use local DHCP*
+4. **Apply** (le pilote `VMnet1` apparaît sur Windows)
+
+### 11.2 Adaptateur sur chaque VM (VM éteinte)
+
+Pour la VM Client **et** la VM Serveur : *VM → Settings → Add → Network
+Adapter → Custom: VMnet1*.
+
+La VM Serveur garde en plus son adaptateur NAT (Internet).
+
+### 11.3 Adresses fixes
+
+Serveur :
+
+```bash
+sudo nmcli con mod "Wired connection 2" ipv4.method manual \
+  ipv4.addresses 192.168.56.102/24 ipv4.never-default yes
+sudo nmcli con up "Wired connection 2"
+```
+
+Client :
+
+```bash
+sudo nmcli con mod "Wired connection 2" ipv4.method manual \
+  ipv4.addresses 192.168.56.101/24 ipv4.never-default yes
+sudo nmcli con up "Wired connection 2"
+```
+
+> `ipv4.never-default yes` évite que la route Host-Only supplante la route
+> Internet du NAT. Adapter le nom de connexion si nécessaire
+> (`nmcli con show`).
+
+### 11.4 Préparation du client
+
+```bash
+scp kali@192.168.56.102:/home/kali/setup-client.sh ~/
+sudo bash ~/setup-client.sh 192.168.56.102
+```
+
+Le script installe curl/openssl, récupère la CA racine du groupe, l'ajoute au
+magasin de confiance système et déclare `app.grp20.local` dans `/etc/hosts`.
+
+### 11.5 Déroulé de la démonstration
+
+| Ordre | Où | Action |
+|---|---|---|
+| 1 | Client | `kubectl`/`openSSL` : montrer que le certificat est signé par la CA |
+| 2 | Client | `bash demo-client.sh 192.168.56.102` |
+| 3 | Client | ouvrir `https://app.grp20.local:30443` dans le navigateur |
+| 4 | Client | montrer `http://192.168.56.102:8080` (Jenkins) |
+| 5 | Serveur | `bash test-demo.sh` → 24/24 |
+| 6 | Serveur | Vault : `~/pki/vault.sh list pki_int/certs`, `audit list` |
+| 7 | Serveur | relancer le pipeline (Push + Deploy) |
+| 8 | Serveur | supprimer le secret `app-tls` → cert-manager le régénère |
+
+---
+
+## 12. Répartition
 
 | Membre | Rôle |
 |---|---|
