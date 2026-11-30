@@ -557,7 +557,7 @@ fi
 "$PKI_DIR/vault.sh" write pki_int/roles/grp20 \
   allowed_domains="grp20.local,cluster.local,svc,vault" \
   allow_subdomains=true allow_bare_domains=true allow_ip_sans=true \
-  enforce_hostnames=false max_ttl="720h" >/dev/null
+  enforce_hostnames=false max_ttl="2160h" >/dev/null
 ok "role de signature pki_int/roles/grp20 pret"
 
 # Export des CA (utiles pour verifier les certificats et pour Jenkins)
