@@ -356,6 +356,14 @@ server:
       cpu: 100m
     limits:
       memory: 512Mi
+  readinessProbe:
+    enabled: true
+    path: /v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204
+    port: 8200
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
   extraVolumes:
     - type: secret
       name: vault-tls
