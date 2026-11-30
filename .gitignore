@@ -1,0 +1,25 @@
+# Secrets et cles - NE JAMAIS COMMITER
+*.key
+*.pem
+vault-init.json
+approle.env
+.env
+.env.*
+
+# Dossier PKI local
+pki/
+
+# Divers
+__pycache__/
+*.pyc
+.image_tag
+.pushed_image
+.git_short
+setup.log
+SUMMARY.txt
+
+# Outils de developpement locaux (non distribues)
+vm.py
+vmput.py
+run-setup.ps1
+setup-server.sh
