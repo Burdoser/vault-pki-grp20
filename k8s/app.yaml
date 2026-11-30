@@ -1,0 +1,158 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-demo-config
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: vault-demo
+    app.kubernetes.io/part-of: grp20
+data:
+  VAULT_ADDR: https://vault.vault.svc:8200
+  VAULT_CACERT: /vault/tls/ca.crt
+  VAULT_SECRET_PATH: secret/data/demo/config
+  CERT_ISSUER: GRP20 Intermediate CA
+  PORT: "8080"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-demo
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: vault-demo
+    app.kubernetes.io/part-of: grp20
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vault-demo
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vault-demo
+        app.kubernetes.io/part-of: grp20
+      annotations:
+        checksum/config: "grp20-v1"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: vault-demo-config
+          env:
+            - name: VAULT_ROLE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: vault-approle
+                  key: role_id
+            - name: VAULT_SECRET_ID
+              valueFrom:
+                secretKeyRef:
+                  name: vault-approle
+                  key: secret_id
+          volumeMounts:
+            - name: vault-ca
+              mountPath: /vault/tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: vault-ca
+          secret:
+            secretName: vault-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-demo
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: vault-demo
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vault-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: app-tls
+  namespace: demo
+spec:
+  secretName: app-tls
+  duration: 2160h
+  renewBefore: 720h
+  commonName: app.grp20.local
+  dnsNames:
+    - app.grp20.local
+    - vault-demo.demo.svc
+    - vault-demo.demo.svc.cluster.local
+  issuerRef:
+    name: vault-issuer
+    kind: Issuer
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vault-demo
+  namespace: demo
+  annotations:
+    cert-manager.io/issuer: vault-issuer
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - app.grp20.local
+      secretName: app-tls
+  rules:
+    - host: app.grp20.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vault-demo
+                port:
+                  name: http
