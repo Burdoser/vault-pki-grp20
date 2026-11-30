@@ -98,6 +98,9 @@ Deux racines coexistent volontairement :
 ├── test-demo.sh             24 tests fonctionnels et de sécurité (serveur)
 ├── setup-client.sh          Préparation de la VM client (CA, /etc/hosts)
 ├── demo-client.sh           Démonstration TLS et HTTPS depuis le client
+├── prepare-host-only.ps1    Ajout de l'adaptateur Host-Only aux deux VM
+├── slides.md                Support de présentation (Marp, 18 pages)
+├── slides.pdf               Version PDF prête à projeter
 ├── CONTRIBUTING.md          Convention de branches et de commits
 ├── run-setup.py             Lance setup-all.sh depuis le poste Windows
 └── README.md
