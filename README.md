@@ -76,14 +76,16 @@ Deux racines coexistent volontairement :
 │   ├── Dockerfile           Image non-root, healthcheck
 │   └── requirements.txt
 ├── k8s/
-│   └── app.yaml             Deployment, Service, Certificate, Ingress
+│   └── app.yaml             ConfigMap, Deployment, Service, Certificate, Ingress
 ├── jenkins/
 │   └── init.groovy.d/
-│       └── 10-grp20.groovy  Création du credential et du job au démarrage
+│       └── 10-grp20.groovy  Création des credentials et du job au démarrage
 ├── Jenkinsfile              Pipeline CI/CD (7 étapes)
 ├── setup-all.sh             Installation complète de la VM Serveur (idempotent)
-├── setup-jenkins.sh         Dépôt Git local + credential + job Jenkins
+├── setup-jenkins.sh         Credentials + job Jenkins (dépôt local ou GitHub)
 ├── deploy-app.sh            Déploiement manuel (sans Jenkins)
+├── test-demo.sh             24 tests fonctionnels et de sécurité
+├── CONTRIBUTING.md          Convention de branches et de commits
 ├── run-setup.py             Lance setup-all.sh depuis le poste Windows
 └── README.md
 ```
@@ -214,33 +216,44 @@ kubectl -n demo describe certificate app-tls
 | ID | Type | Contenu |
 |---|---|---|
 | `dockerhub-token` | Username with password | `marwen216` + Access Token Docker Hub |
+| `github-token` | Username with password | `Burdoser` + token GitHub (Contents: Read and write) |
 
 Créés automatiquement par `setup-jenkins.sh` :
 
 ```bash
-sudo bash setup-jenkins.sh marwen216 <token_dockerhub>
+GITHUB_USER=Burdoser GITHUB_TOKEN=<token_github> \
+  sudo -E bash setup-jenkins.sh marwen216 <token_dockerhub> \
+    https://github.com/Burdoser/vault-pki-grp20.git '*/main'
 ```
 
 Le kubeconfig de Jenkins est installé dans `/var/lib/jenkins/.kube/config`.
 
 ---
 
-## 7bis. Mise en place de Jenkins (détail)`setup-jenkins.sh` réalise trois choses :
+## 7bis. Dépôt GitHub et mise en place du job
 
-1. crée le dépôt Git local `/opt/grp20` (branche `master`) avec les fichiers du projet ;
-2. écrit `/etc/grp20/jenkins-secrets.env` (identifiants Docker Hub, URL Git) en `root:jenkins 640` ;
+Dépôt : <https://github.com/Burdoser/vault-pki-grp20>
+
+| Branche | Rôle |
+|---|---|
+| `main` | branche déployée par le pipeline |
+| `develop` | intégration (fusionnée dans `main` par merge `--no-ff`) |
+
+`setup-jenkins.sh` réalise trois choses :
+
+1. si l'URL Git commence par `file://`, construit un dépôt local `/opt/grp20` ; sinon utilise le dépôt distant ;
+2. écrit `/etc/grp20/jenkins-secrets.env` (identifiants Docker Hub et GitHub, URL et branche) en `root:jenkins 640` ;
 3. installe `jenkins/init.groovy.d/10-grp20.groovy`, exécuté au démarrage de Jenkins, qui :
-   - enregistre le credential `dockerhub-token` ;
-   - crée ou met à jour le job pipeline `grp20-vault-demo` ;
-   - ajoute l'identifiant GitHub si fourni.
+   - enregistre les credentials `dockerhub-token` et `github-token` ;
+   - crée ou met à jour le job pipeline `grp20-vault-demo` branché sur `main`.
 
 ### Réglages système nécessaires
 
 | Réglage | Fichier | Raison |
 |---|---|---|
 | `JENKINS_LISTEN_ADDRESS=0.0.0.0` | `/etc/systemd/system/jenkins.service.d/override.conf` | accès depuis la VM client |
-| `JAVA_OPTS=-Djava.awt.headless=true -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true` | idem | autorise le checkout du dépôt `file:///opt/grp20` |
-| `jenkins ALL=(root) NOPASSWD: /usr/local/bin/k3s ctr images import -` | `/etc/sudoers.d/jenkins-k3s` | importer l'image dans le containerd de K3s |
+| `JAVA_OPTS=... -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true` | idem | nécessaire uniquement si l'URL Git est en `file://` |
+| `jenkins ALL=(root) NOPASSWD: /usr/local/bin/k3s ctr images import -` | `/etc/sudoers.d/jenkins-k3s` | import de l'image locale quand `PUSH=false` |
 
 ### Lancement d'un build
 
@@ -267,8 +280,9 @@ curl -u "kali:<api_token>" -X POST \
 | #4 | SUCCESS | image `vault-demo:4-596117a` construite |
 | #5 | SUCCESS | image publiée `marwen216/vault-demo:5-596117a` |
 | #6 | SUCCESS | image `marwen216/vault-demo:6-596117a`, cert `Ready=True`, `/healthz` et `/secret` en 200 |
+| #7 | SUCCESS | **depuis GitHub** (`Burdoser/vault-pki-grp20` @ `main`), image publiée `marwen216/vault-demo:7-026c7b3` et déployée |
 
-Tags publiés sur Docker Hub : `latest`, `5-596117a`, `6-596117a`.
+Tags publiés sur Docker Hub : `latest`, `5-596117a`, `6-596117a`, `7-026c7b3`.
 
 ---
 
@@ -288,21 +302,27 @@ Fichiers **à ne jamais commiter** : `~/pki/vault-init.json`, `~/pki/approle.env
 
 ---
 
-## 9. Vérifications attendues
+## 9. Vérifications
 
-Résultat relevé sur la VM (`192.168.51.129`) :
+Le script `test-demo.sh` regroupe 24 contrôles (cluster, Vault, PKI, HTTPS,
+moindre privilège, rotation, Jenkins) et renvoie un code non nul en cas d'échec :
+
+```bash
+bash test-demo.sh
+```
+
+Dernier relevé : **24 réussis / 0 échoué**.
 
 ```
 Vault          Initialized true / Sealed false / v2.0.4
 Moteurs        pki/  pki_int/  secret/  (kv v2)
 Auth           approle/  kubernetes/
 Audit          file/
-Certificats    app-tls Ready=True   demo-tls Ready=True
+Certificats    app-tls Ready=True (chaîne vérifiée par OpenSSL)
 Application    /healthz 200   /secret 200   /pki 200
-Pods           11/11 Running (vault, cert-manager x3, app x2, k3s x5)
-Jenkins        active
-Build #6       SUCCESS
-Disque         50 Go, 31 Go libres
+AppRole        lit secret/demo/config, refusé sur pki_int/certs
+Jenkins        active — build #7 SUCCESS (depuis GitHub)
+Disque         50 Go, ~31 Go libres
 ```
 
 Commandes correspondantes :

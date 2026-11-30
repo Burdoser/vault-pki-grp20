@@ -16,8 +16,10 @@ JENKINS_HOME_DIR="/var/lib/jenkins"
 SRC_DIR="${SRC_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 DH_USER="${1:-}"
 DH_TOKEN="${2:-}"
-GIT_URL="${3:-file:///opt/grp20}"
-GIT_BRANCH="${4:-*/master}"
+GIT_URL="${3:-${GIT_URL:-file:///opt/grp20}}"
+GIT_BRANCH="${4:-${GIT_BRANCH:-*/master}}"
+GITHUB_USER="${GITHUB_USER:-}"
+GITHUB_TOKEN="${GITHUB_TOKEN:-}"
 
 PROJECT_FILES=(
   "app/app.py"
@@ -26,10 +28,13 @@ PROJECT_FILES=(
   "k8s/app.yaml"
   "Jenkinsfile"
   "README.md"
+  "CONTRIBUTING.md"
   ".gitignore"
+  ".gitattributes"
   "setup-all.sh"
   "deploy-app.sh"
   "setup-jenkins.sh"
+  "test-demo.sh"
 )
 
 echo "==> 1. Depot Git local dans $REPO_DIR"
@@ -48,13 +53,32 @@ done
 git config --global --add safe.directory "$REPO_DIR" 2>/dev/null || true
 chown -R jenkins:jenkins "$REPO_DIR"
 
-sudo -u jenkins git -C "$REPO_DIR" init -q -b "${GIT_BRANCH#\*/}"
-sudo -u jenkins git -C "$REPO_DIR" config user.email "grp20@local"
-sudo -u jenkins git -C "$REPO_DIR" config user.name "Groupe 20"
-sudo -u jenkins git -C "$REPO_DIR" add -A
-sudo -u jenkins git -C "$REPO_DIR" commit -q -m "Groupe 20 : infrastructure Vault + cert-manager + pipeline Jenkins"
-echo "  fichiers versionnes : $(sudo -u jenkins git -C "$REPO_DIR" ls-files | wc -l)"
-echo "  commits             : $(sudo -u jenkins git -C "$REPO_DIR" rev-list --count HEAD)"
+if [ "${GIT_URL#file://}" != "$GIT_URL" ]; then
+  echo "==> 1. Depot Git local dans $REPO_DIR"
+
+  for f in "${PROJECT_FILES[@]}"; do
+    if [ -f "$SRC_DIR/$f" ]; then
+      mkdir -p "$REPO_DIR/$(dirname "$f")"
+      cp "$SRC_DIR/$f" "$REPO_DIR/$f"
+    else
+      echo "  [!!] fichier absent, ignore : $f"
+    fi
+  done
+
+  git config --global --add safe.directory "$REPO_DIR" 2>/dev/null || true
+  chown -R jenkins:jenkins "$REPO_DIR"
+
+  sudo -u jenkins git -C "$REPO_DIR" init -q -b "${GIT_BRANCH#\*/}"
+  sudo -u jenkins git -C "$REPO_DIR" config user.email "grp20@local"
+  sudo -u jenkins git -C "$REPO_DIR" config user.name "Groupe 20"
+  sudo -u jenkins git -C "$REPO_DIR" add -A
+  sudo -u jenkins git -C "$REPO_DIR" commit -q -m "Groupe 20 : infrastructure Vault + cert-manager + pipeline Jenkins"
+  echo "  fichiers versionnes : $(sudo -u jenkins git -C "$REPO_DIR" ls-files | wc -l)"
+  echo "  commits             : $(sudo -u jenkins git -C "$REPO_DIR" rev-list --count HEAD)"
+else
+  echo "==> 1. Depot distant GitHub : $GIT_URL ($GIT_BRANCH)"
+  echo "  (le depot local $REPO_DIR n'est pas utilise)"
+fi
 
 echo "==> 2. Configuration Jenkins (identifiants + job)"
 install -d -m 750 -o root -g jenkins /etc/grp20
@@ -62,6 +86,8 @@ cat > /etc/grp20/jenkins-secrets.env <<ENVEOF
 # Genere par setup-jenkins.sh - ne pas commiter
 DOCKERHUB_USER=${DH_USER}
 DOCKERHUB_TOKEN=${DH_TOKEN}
+GITHUB_USER=${GITHUB_USER}
+GITHUB_TOKEN=${GITHUB_TOKEN}
 GIT_URL=${GIT_URL}
 GIT_BRANCH=${GIT_BRANCH}
 ENVEOF
