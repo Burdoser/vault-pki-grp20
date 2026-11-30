@@ -280,6 +280,12 @@ log "7. OpenSSL : CA racine + certificat serveur Vault"
 mkdir -p "$PKI_DIR"
 cd "$PKI_DIR"
 chown "$REAL_USER" "$PKI_DIR" 2>/dev/null || true
+# Les fichiers crees par le script tournent en root : l'utilisateur doit
+# pouvoir les relire pour la demonstration (vault-init.json, approle.env...).
+find "$PKI_DIR" -maxdepth 1 -type f \( -name '*.hcl' -o -name '*.csr' -o -name '*.crt' -o -name '*.json' -o -name '*.env' -o -name '*.yaml' \) \
+  -exec chown "$REAL_USER" {} + 2>/dev/null || true
+chmod 600 "$PKI_DIR/vault-init.json" "$PKI_DIR/approle.env" 2>/dev/null || true
+chmod 644 "$PKI_DIR"/*.crt "$PKI_DIR"/*.hcl "$PKI_DIR"/*.yaml 2>/dev/null || true
 
 if [ -f root-ca.crt ] && [ -f tls.crt ] && [ -f tls.key ]; then
   ok "certificats deja presents dans $PKI_DIR"
@@ -409,6 +415,7 @@ else
   vault_exec vault operator init -key-shares=1 -key-threshold=1 -format=json > "$INIT_FILE" \
     || die "vault operator init a echoue"
   chmod 600 "$INIT_FILE"
+  chown "$REAL_USER" "$INIT_FILE" 2>/dev/null || true
   jq -e '.root_token' "$INIT_FILE" >/dev/null 2>&1 \
     || die "le fichier d'init ne contient pas de root_token"
   ok "vault initialise"
