@@ -445,27 +445,26 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 INIT_FILE=/home/kali/pki/vault-init.json
 [ -f "$INIT_FILE" ] || exit 0
 KEY=$(jq -r '.unseal_keys_b64[0]' "$INIT_FILE" 2>/dev/null) || exit 0
-[ -n "$KEY" ] || exit 0
+[ -n "$KEY" ] && [ "$KEY" != "null" ] || exit 0
 
-for _ in $(seq 1 60); do
-  kubectl -n vault get pod vault-0 >/dev/null 2>&1 || { sleep 5; continue; }
+for _ in $(seq 1 40); do
   phase=$(kubectl -n vault get pod vault-0 -o jsonpath='{.status.phase}' 2>/dev/null)
   [ "$phase" = "Running" ] || { sleep 5; continue; }
 
-  status=$(kubectl -n vault exec vault-0 -- env \
+  status=$(kubectl -n vault exec -i vault-0 -- env \
     VAULT_ADDR=https://127.0.0.1:8200 \
     VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt \
-    vault status -format=json 2>/dev/null) || { sleep 5; continue; }
+    vault status -format=json 2>/dev/null)
 
-  sealed=$(printf '%s' "$status" | jq -r '.sealed // "unknown"')
+  sealed=$(printf '%s' "$status" | jq -r '.sealed // "unknown"' 2>/dev/null)
   [ "$sealed" = "false" ] && exit 0
   [ "$sealed" = "true" ] || { sleep 5; continue; }
 
-  kubectl -n vault exec vault-0 -- env \
+  kubectl -n vault exec -i vault-0 -- env \
     VAULT_ADDR=https://127.0.0.1:8200 \
     VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt \
-    vault operator unseal "$KEY" >/dev/null 2>&1 && exit 0
-  sleep 5
+    vault operator unseal "$KEY" >/dev/null 2>&1
+  sleep 3
 done
 exit 0
 UNSEAL
@@ -481,14 +480,33 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/local/sbin/vault-unseal
 RemainAfterExit=no
+Restart=on-failure
+RestartSec=10
 TimeoutStartSec=600
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# Un timer revalide l'etat : apres un redemarrage du pod, Vault redevient
+# scelle et le service lance au boot ne suffit pas.
+cat > /etc/systemd/system/vault-unseal.timer <<'TIMER'
+[Unit]
+Description=Verification periodique du descellement de Vault
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+Unit=vault-unseal.service
+
+[Install]
+WantedBy=timers.target
+TIMER
+
 systemctl daemon-reload
-systemctl enable vault-unseal.service >/dev/null 2>&1 || true
-ok "service vault-unseal active (Vault se descelle apres chaque demarrage)"
+systemctl enable vault-unseal.service vault-unseal.timer >/dev/null 2>&1 || true
+systemctl start vault-unseal.timer >/dev/null 2>&1 || true
+ok "vault-unseal actif (service + timer de verification)"
 
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 
@@ -753,6 +771,20 @@ if [ "$ready" = "True" ]; then
 else
   warn "certificat pas encore pret : kubectl -n $DEMO_NS describe certificate demo-tls"
   warn "logs : kubectl -n cert-manager logs deploy/cert-manager --tail=50"
+fi
+
+# ---------------------------------------------------------------------------
+log "16. Pare-feu : autoriser le reseau Host-Only"
+# ---------------------------------------------------------------------------
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | has_line '^Status: active'; then
+  HOSTONLY_SUBNET="192.168.56.0/24"
+  for p in 30443 30080 8000 8080; do
+    ufw allow from "$HOSTONLY_SUBNET" to any port "$p" proto tcp >/dev/null 2>&1 || true
+  done
+  ufw reload >/dev/null 2>&1 || true
+  ok "ufw : ports 30080/30443/8000/8080 ouverts depuis $HOSTONLY_SUBNET"
+else
+  ok "ufw inactif : aucune regle a ajouter"
 fi
 
 # ---------------------------------------------------------------------------

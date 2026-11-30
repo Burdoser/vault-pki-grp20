@@ -31,8 +31,9 @@ if ($running.Count -gt 0) {
 }
 Write-Host '[ok] aucune VM en cours d execution' -ForegroundColor Green
 
-# 2. Le reseau VMnet1 doit exister
-$vmnet = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'VMnet1' }
+# 2. Le reseau VMnet1 doit exister (le nom de l'adaptateur varie selon la locale)
+$vmnet = Get-NetAdapter -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'VMnet1' -or $_.InterfaceDescription -like '*for VMnet1*' }
 if (-not $vmnet) {
     Write-Host ''
     Write-Host '[!!] L adaptateur VMnet1 est absent.' -ForegroundColor Yellow
@@ -42,7 +43,7 @@ if (-not $vmnet) {
     Write-Host '     Relancer ce script ensuite.'
     exit 1
 }
-Write-Host "[ok] VMnet1 : $($vmnet.Status)" -ForegroundColor Green
+Write-Host "[ok] VMnet1 detecte : $($vmnet.Name) ($($vmnet.Status))" -ForegroundColor Green
 
 # 3. Ajout de l'adaptateur ethernet1 sur chaque VM
 foreach ($vm in $vms) {
