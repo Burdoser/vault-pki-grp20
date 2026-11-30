@@ -23,10 +23,21 @@ step "1. Resolution du nom"
 getent hosts "$APP_HOST" || ko "$APP_HOST non resolu (lancer setup-client.sh)"
 
 step "2. Chaine de confiance presentee par le serveur"
-echo | openssl s_client -connect "${SERVER_IP}:${PORT}" -servername "$APP_HOST" 2>/dev/null \
-  | openssl crl2pkcs7 -nocrl -certfile /dev/stdin 2>/dev/null \
-  | openssl pkcs7 -print_certs -noout 2>/dev/null \
-  | sed 's/^/  /'
+rm -f /tmp/chain-*.pem
+echo | openssl s_client -connect "${SERVER_IP}:${PORT}" -servername "$APP_HOST" \
+  -showcerts 2>/dev/null > /tmp/chain-raw.txt
+awk '/BEGIN CERTIFICATE/{n++} n{print > "/tmp/chain-" n ".pem"}' /tmp/chain-raw.txt
+i=0
+for f in /tmp/chain-*.pem; do
+  [ -f "$f" ] || continue
+  i=$((i + 1))
+  printf '  [%d] ' "$i"
+  openssl x509 -in "$f" -noout -subject -issuer 2>/dev/null | tr '\n' ' '
+  echo
+done
+[ "$i" -ge 2 ] && ok "$i certificats presentes (feuille + intermediaire)" \
+               || ko "chaine incomplete"
+rm -f /tmp/chain-raw.txt /tmp/chain-*.pem
 
 step "3. Detail du certificat de feuille"
 echo | openssl s_client -connect "${SERVER_IP}:${PORT}" -servername "$APP_HOST" 2>/dev/null \

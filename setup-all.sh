@@ -176,6 +176,24 @@ printf '\n'
 kubectl get nodes -o wide || die "le noeud k3s n'est pas pret"
 ok "cluster k3s operationnel"
 
+# Ports fixes pour l'ingress : l'URL de demonstration ne change plus.
+mkdir -p /var/lib/rancher/k3s/server/manifests
+cat > /var/lib/rancher/k3s/server/manifests/grp20-traefik-config.yaml <<'TRAEFIK'
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        nodePort: 30080
+      websecure:
+        nodePort: 30443
+TRAEFIK
+ok "ports ingress fixes : http 30080 / https 30443"
+
 # ---------------------------------------------------------------------------
 log "4. Helm + depots"
 # ---------------------------------------------------------------------------
